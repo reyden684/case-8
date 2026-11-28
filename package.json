@@ -1,0 +1,28 @@
+{
+  "name": "library-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "build:pages": "vite build --mode pages --base ./ --outDir dist-pages",
+    "typecheck": "tsc --noEmit",
+    "demo": "node --env-file-if-exists=.env server.ts --demo",
+    "start": "node --env-file-if-exists=.env server.ts",
+    "test": "node --test checks.test.ts",
+    "test:browser": "node browser.test.mjs"
+  },
+  "dependencies": {
+    "@fastify/static": "^8",
+    "fastify": "^5",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "vite": "^7",
+    "typescript": "~5.9.3",
+    "playwright-core": "^1.56.0"
+  }
+}
