@@ -1,4 +1,5 @@
 import { Returns, Reports } from "./operations";
+import { BookCover } from "./book-cover";
 import { IssueResults } from "./issue-results";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -169,7 +170,10 @@ function Desk({ cfg }: { cfg: Config }) {
                 heads={["Экземпляр", "Название", "Автор", "Доступность"]}
                 rows={books.data.items.map((b) => [
                   <code>{b.book_code}</code>,
-                  <b>{b.title}</b>,
+                  <span className={s.catalogTitle}>
+                    <BookCover title={b.title} className={s.coverThumb} width={40} height={56} />
+                    <b>{b.title}</b>
+                  </span>,
                   b.author,
                   b.available ? (
                     "Свободен"
@@ -254,15 +258,12 @@ function Desk({ cfg }: { cfg: Config }) {
                 ))}
               </select>
             </label>
-            <Search
-              q={q}
-              set={(value) => {
+            <IssueResults
+              query={q}
+              onQueryChange={(value) => {
                 if (value.trim() !== q.trim()) book("");
                 search(value);
               }}
-              label="Название, автор или код экземпляра"
-            />
-            <IssueResults
               books={books.data?.items}
               error={books.error}
               code={code}

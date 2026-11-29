@@ -197,6 +197,12 @@
 .resultChoice:disabled .resultAvailability {
   color: #802f42;
 }
+.catalogTitle {
+  display: grid;
+  grid-template-columns: 40px minmax(min-content, 1fr);
+  align-items: center;
+  gap: 10px;
+}
 .coverThumb,
 .coverPreview {
   object-fit: cover;

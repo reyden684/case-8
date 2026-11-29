@@ -14,6 +14,28 @@ try {
   });
   const page = await browser.newPage();
   await page.goto(url);
+  const catalogImages = page.locator("tbody img");
+  await catalogImages.first().waitFor();
+  assert.equal(await catalogImages.count(), 6);
+  for (const image of await catalogImages.all()) {
+    await image.evaluate((img) => img.decode());
+    const size = await image.boundingBox();
+    assert.equal(size.width, 40);
+    assert.equal(size.height, 56);
+  }
+  const sail = page.getByRole("row").filter({ hasText: "Алые паруса" }).locator("img");
+  assert.match(await sail.getAttribute("src"), /covers\/sail\.webp$/);
+  await page.setViewportSize({ width: 375, height: 762 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route("**/covers/sail.webp", (route) => route.abort());
+  await page.reload();
+  await sail.waitFor();
+  await page.waitForFunction(() => Array.from(document.images).some(
+    (img) => img.src.endsWith("/covers/book.webp") && img.naturalWidth > 0,
+  ));
+  assert.match(await sail.getAttribute("src"), /covers\/book\.webp$/);
+  await page.unroute("**/covers/sail.webp");
   const button = (name) => page.getByRole("button", { name, exact: true });
   const copy = (code) => page.getByRole("list", { name: "Экземпляры" })
     .getByRole("button", { name: new RegExp(`\\b${code}\\b`) });

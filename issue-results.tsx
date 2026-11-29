@@ -2,15 +2,11 @@ import React from "react";
 import type { Book } from "./model";
 import s from "./style.module.css";
 
-const demoCovers = new Map([
-  ["Мастер и Маргарита", "moon"],
-  ["Белые ночи", "night"],
-  ["Тихий Дон", "river"],
-  ["Алые паруса", "sail"],
-  ["Записки охотника", "wood"],
-]);
+import { BookCover } from "./book-cover";
 
-export function IssueResults({ books, error, code, choose }: {
+export function IssueResults({ query, onQueryChange, books, error, code, choose }: {
+  query: string;
+  onQueryChange: (value: string) => void;
   books?: Book[];
   error?: string;
   code: string;
@@ -23,6 +19,11 @@ export function IssueResults({ books, error, code, choose }: {
 
   return (
     <div className={s.issueResults}>
+      <label>
+        Найти экземпляр
+        <input type="search" value={query} placeholder="Название книги или код экземпляра"
+          onChange={(event) => onQueryChange(event.target.value)} />
+      </label>
       {error ? (
         <p role="alert">{error}</p>
       ) : (
@@ -34,7 +35,6 @@ export function IssueResults({ books, error, code, choose }: {
       {!!results?.length && (
         <ul className={s.resultList} aria-label="Экземпляры">
           {results.map((book) => {
-            const cover = `${import.meta.env.BASE_URL}covers/${demoCovers.get(book.title) ?? "book"}.webp`;
             const selected = book.book_code === code && book.available;
             return (
               <li className={s.resultItem} key={book.book_code}>
@@ -45,7 +45,7 @@ export function IssueResults({ books, error, code, choose }: {
                   disabled={!book.available}
                   onClick={() => choose(book.book_code)}
                 >
-                  <img className={s.coverThumb} src={cover} alt="" width={40} height={56} />
+                  <BookCover className={s.coverThumb} title={book.title} width={40} height={56} />
                   <span className={s.resultBook}>
                     <strong>{book.title}</strong>
                     <span>{book.author} · <code>{book.book_code}</code></span>
@@ -54,7 +54,7 @@ export function IssueResults({ books, error, code, choose }: {
                     {selected ? "Выбран" : book.available ? "Свободен" : "Выдан"}
                   </span>
                 </button>
-                <img className={s.coverPreview} src={cover} alt="" width={112} height={157} />
+                <BookCover className={s.coverPreview} title={book.title} width={112} height={157} />
               </li>
             );
           })}
