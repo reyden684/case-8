@@ -203,6 +203,18 @@
   align-items: center;
   gap: 10px;
 }
+.catalogCover {
+  display: flex;
+}
+.catalogCoverPreview {
+  position: fixed;
+  z-index: 2;
+  pointer-events: none;
+}
+.catalogCoverPreview .coverPreview {
+  display: block;
+  position: static;
+}
 .coverThumb,
 .coverPreview {
   object-fit: cover;

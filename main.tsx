@@ -1,5 +1,5 @@
 import { Returns, Reports } from "./operations";
-import { BookCover } from "./book-cover";
+import { CatalogCover } from "./book-cover";
 import { IssueResults } from "./issue-results";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -171,7 +171,7 @@ function Desk({ cfg }: { cfg: Config }) {
                 rows={books.data.items.map((b) => [
                   <code>{b.book_code}</code>,
                   <span className={s.catalogTitle}>
-                    <BookCover title={b.title} className={s.coverThumb} width={40} height={56} />
+                    <CatalogCover title={b.title} />
                     <b>{b.title}</b>
                   </span>,
                   b.author,
