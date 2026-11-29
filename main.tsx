@@ -1,11 +1,20 @@
 import { Returns, Reports } from "./operations";
+import { IssueResults } from "./issue-results";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, base, useRead, DateBox, Search, Table } from "./ui";
-import type { Book, Reader, Card, Loan } from "./model";
+import { calendar, type Book, type Reader, type Card, type Loan } from "./model";
 import s from "./style.module.css";
 type Config = { demo: boolean; preview?: boolean; date: string; days: number };
 const pages = ["Каталог", "Читатели", "Выдача", "Возврат", "Просрочки"];
+function defaultDueDate(issue: string, days: number) {
+  if (!calendar(issue)) return "";
+  const timestamp = Date.parse(issue) + days * 86_400_000;
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return "";
+  const day = date.toISOString().split("T")[0];
+  return calendar(day) ? day : "";
+}
 function App() {
   const [cfg, setCfg] = useState<Config>(),
     [access, deny] = useState("");
@@ -35,22 +44,25 @@ function Desk({ cfg }: { cfg: Config }) {
     [code, book] = useState(""),
     [version, refresh] = useState(0);
   const [issue, setIssue] = useState(cfg.date),
-    [due, setDue] = useState(
-      new Date(Date.parse(cfg.date) + cfg.days * 86400000)
-        .toISOString()
-        .slice(0, 10),
-    );
+    [due, setDue] = useState(() => defaultDueDate(cfg.date, cfg.days));
+  function changeIssueDate(value: string) {
+    setIssue(value);
+    setDue(defaultDueDate(value, cfg.days));
+  }
   const [busy, wait] = useState(false),
     [msg, note] = useState(""),
     [unknown, lock] = useState(false);
   function go(p: number) {
+    if (p === 2) book("");
     show(p);
     search("");
     toggle(false);
     if (!unknown) note("");
   }
   const books = useRead<{ items: Book[] }>(
-    [0, 2, 3].includes(page) ? "/books?q=" + encodeURIComponent(q) : "",
+    [0, 2, 3].includes(page)
+      ? "/books?q=" + encodeURIComponent(page === 2 ? q.trim() : q)
+      : "",
     version,
   );
   const readers = useRead<{ items: Reader[] }>(
@@ -202,10 +214,7 @@ function Desk({ cfg }: { cfg: Config }) {
                   </p>
                   <button
                     className={s.primary}
-                    onClick={() => {
-                      book("");
-                      go(2);
-                    }}
+                    onClick={() => go(2)}
                   >
                     Выдать книгу
                   </button>
@@ -245,43 +254,25 @@ function Desk({ cfg }: { cfg: Config }) {
                 ))}
               </select>
             </label>
-            <Search q={q} set={search} label="Найти экземпляр" />
-            <label>
-              Экземпляр
-              <select
-                aria-label="Экземпляр"
-                value={code}
-                onChange={(e) => book(e.target.value)}
-              >
-                <option value="">Выберите экземпляр</option>
-                {code && !books.data && <option value={code}>{code}</option>}
-                {books.data?.items.map((b) => (
-                  <option
-                    disabled={!b.available}
-                    key={b.book_code}
-                    value={b.book_code}
-                  >
-                    {b.book_code} · {b.title} ·{" "}
-                    {b.available ? "Свободен" : "Выдан"}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <Search
+              q={q}
+              set={(value) => {
+                if (value.trim() !== q.trim()) book("");
+                search(value);
+              }}
+              label="Название, автор или код экземпляра"
+            />
+            <IssueResults
+              books={books.data?.items}
+              error={books.error}
+              code={code}
+              choose={book}
+            />
             <div className={s.dates}>
-              <DateBox label="Дата выдачи" v={issue} set={setIssue} />
+              <DateBox label="Дата выдачи" v={issue} set={changeIssueDate} />
               <DateBox label="Срок возврата" v={due} set={setDue} />
             </div>
-            <p>
-              {books.error ||
-                readers.error ||
-                (!books.data || !readers.data
-                  ? "Загрузка…"
-                  : selected
-                    ? selected.available
-                      ? "Экземпляр свободен"
-                      : "Экземпляр уже выдан"
-                    : "")}
-            </p>
+            {readers.error && <p role="alert">{readers.error}</p>}
             <button
               className={s.primary}
               disabled={

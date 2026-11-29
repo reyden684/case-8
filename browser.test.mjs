@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import Fastify from "fastify";
+import serve from "@fastify/static";
 import { chromium } from "playwright-core";
 import { createApp } from "./server.ts";
 const server = createApp(true);
@@ -12,12 +15,92 @@ try {
   const page = await browser.newPage();
   await page.goto(url);
   const button = (name) => page.getByRole("button", { name, exact: true });
+  const copy = (code) => page.getByRole("list", { name: "Экземпляры" })
+    .getByRole("button", { name: new RegExp(`\\b${code}\\b`) });
+  await button("Выдача").click();
+  const issueSearch = page.getByRole("searchbox");
+  const confirm = button("Подтвердить выдачу");
+  const issueDate = page.getByLabel("Дата выдачи");
+  const dueDate = page.getByLabel("Срок возврата");
+  assert.equal(await page.getByLabel("Читатель", { exact: true }).inputValue(), "");
+  await issueSearch.fill("001");
+  await copy("001").click();
+  assert.equal(await copy("001").getAttribute("aria-pressed"), "true");
+  assert.equal(await confirm.isDisabled(), true);
+  await button("Выдача").click();
+  assert.equal(await issueSearch.inputValue(), "");
+  await page.getByText("Найдено: 6", { exact: true }).waitFor();
+  assert.equal(await copy("001").getAttribute("aria-pressed"), "false");
+  assert.deepEqual(
+    await page.getByRole("list", { name: "Экземпляры" }).locator("code").allTextContents(),
+    ["001", "002", "004", "005", "006", "003"],
+  );
+  await issueSearch.fill("Алые");
+  await copy("004").waitFor();
+  await issueSearch.fill("Мастер");
+  await copy("005").click();
+  await issueSearch.fill("запрос без совпадений");
+  await page.getByText("Экземпляры не найдены").waitFor();
+  await issueSearch.fill("  Мастер  ");
+  await copy("005").waitFor();
+  assert.equal(await copy("005").getAttribute("aria-pressed"), "false");
+
+  await page.setViewportSize({ width: 375, height: 762 });
+  await issueSearch.focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await copy("001").evaluate((element) => document.activeElement === element), true);
+  const focusedPreview = copy("001").locator("xpath=..").locator("img").last();
+  await focusedPreview.waitFor({ state: "visible" });
+  assert.equal(await focusedPreview.evaluate((img) => getComputedStyle(img).pointerEvents), "none");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await copy("001").click({ position: { x: 80, y: 28 } });
+  assert.equal(await copy("001").getAttribute("aria-pressed"), "true");
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await issueDate.fill("2026-12-15");
+  assert.equal(await dueDate.inputValue(), "2026-12-29");
+  await dueDate.fill("2026-12-30");
+  await issueSearch.fill("Алые");
+  await copy("004").waitFor();
+  assert.equal(await dueDate.inputValue(), "2026-12-30");
+  await issueDate.fill("");
+  assert.equal(await dueDate.inputValue(), "");
+  await issueDate.fill("2026-12-14");
+  assert.equal(await dueDate.inputValue(), "2026-12-28");
+
   await button("Читатели").click();
   await page.getByRole("searchbox").fill("0001");
   await button("Анна Орлова").click();
   await button("Выдать книгу").click();
-  await page.getByRole("searchbox").fill("001");
-  await page.getByLabel("Экземпляр", { exact: true }).selectOption("001");
+  const results = page.getByRole("list", { name: "Экземпляры" });
+  await copy("003").waitFor();
+  assert.equal(await results.getByRole("button").last().innerText().then(text => text.includes("003")), true);
+  assert.equal(await copy("003").isDisabled(), true);
+  await issueSearch.fill("Мастер");
+  await page.getByText("Найдено: 2", { exact: true }).waitFor();
+  assert.match(await results.getByRole("button").first().innerText(), /001/);
+  assert.match(await results.getByRole("button").last().innerText(), /005/);
+  await copy("005").click();
+  await issueSearch.fill("без совпадений");
+  await page.getByText("Экземпляры не найдены").waitFor();
+  assert.equal(await button("Подтвердить выдачу").isDisabled(), true);
+  await issueSearch.fill(" Алые ");
+  await copy("004").waitFor();
+  const thumbnail = copy("004").locator("img");
+  await thumbnail.hover();
+  const preview = results.getByRole("listitem").locator("img").last();
+  await preview.waitFor({ state: "visible" });
+  const thumbBounds = await thumbnail.boundingBox();
+  const previewBounds = await preview.boundingBox();
+  assert.ok(previewBounds.width > thumbBounds.width);
+  assert.ok(previewBounds.height > thumbBounds.height);
+  const titleBounds = await copy("004").getByText("Алые паруса", { exact: true }).boundingBox();
+  assert.ok(thumbBounds.x + thumbBounds.width <= titleBounds.x);
+  await page.waitForFunction(() => Array.from(document.images).some(img =>
+    img.src.endsWith("/covers/sail.webp") && img.naturalWidth === 224));
+  await issueSearch.fill(" 001 ");
+  await copy("001").click();
+  assert.equal(await copy("001").getAttribute("aria-pressed"), "true");
   await button("Подтвердить выдачу").click();
   await page.getByText("Выдача 00003 подтверждена").waitFor();
   await page.getByRole("cell", { name: "001", exact: true }).waitFor();
@@ -39,7 +122,7 @@ try {
     await button("Выдать книгу").waitFor();
     const start = performance.now();
     await button("Выдать книгу").click();
-    await page.getByLabel("Экземпляр", { exact: true }).selectOption("001");
+    await copy("001").click();
     await button("Подтвердить выдачу").click();
     await page.getByRole("status").filter({hasText: "подтверждена"}).waitFor();
     durations.push(Math.round(performance.now() - start));
@@ -51,27 +134,37 @@ try {
   await button("Просрочки").click();
   await button("Сформировать отчёт").click();
   await page.getByRole("cell", { name: "Возвращена с просрочкой" }).waitFor();
+  await page.getByRole("heading", { name: "Просрочки на 2026-12-14" }).waitFor();
+  const tableRows = await page.locator("tbody tr").evaluateAll((rows) =>
+    rows.map((row) => Array.from(row.cells, (cell) => cell.textContent.trim())),
+  );
+  assert.equal(tableRows.length, 2);
   await page.getByLabel("Дата отчёта").fill("2025-01-01");
-  async function download(date, count) {
+  async function download(date) {
     const event = page.waitForEvent("download");
     await button("Скачать CSV").click();
     const file = await event;
     assert.equal(file.suggestedFilename(), "overdue_" + date + ".csv");
     const chunks = [];
     for await (const chunk of await file.createReadStream()) chunks.push(chunk);
-    assert.equal(
-      Buffer.concat(chunks).toString().trimEnd().split("\r\n").length,
-      count,
+    const [header, ...records] = Buffer.concat(chunks).toString().trimEnd().split("\r\n");
+    assert.equal(header, "loan_id,reader_id,fio,book_code,title,due_date,return_date,status,days_overdue");
+    return records.map((record) =>
+      Array.from(record.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g), ([, value]) => value.replaceAll('""', '"')),
     );
   }
-  await download("2026-12-14", 3);
+  const csvRows = await download("2026-12-14");
+  assert.deepEqual(
+    csvRows.map(([, reader, name, code, title, , , status, days]) => [
+      name + " · " + reader, code, title, status, days,
+    ]),
+    tableRows,
+  );
   await button("Сформировать отчёт").click();
   await page.getByText("Просрочек на 2025-01-01 нет").waitFor();
-  await download("2025-01-01", 1);
+  assert.deepEqual(await download("2025-01-01"), []);
   await button("Выдача").click();
-  const copy = page.getByLabel("Экземпляр", { exact: true });
-  await copy.selectOption("001");
-  await page.getByText("Экземпляр свободен", {exact:true}).waitFor();
+  await copy("001").click();
   const input = {
     book_code: "001",
     reader_id: "0002",
@@ -95,7 +188,14 @@ try {
     await page.getByLabel("Срок возврата").inputValue(),
     input.due_date,
   );
-  await copy.selectOption("002");
+  assert.equal(await issueDate.inputValue(), input.issue_date);
+  await copy("001").waitFor();
+  assert.equal(await copy("001").isDisabled(), true);
+  assert.deepEqual(
+    await results.locator("code").allTextContents(),
+    ["002", "004", "005", "006", "001", "003"],
+  );
+  await copy("002").click();
   let posts = 0;
   await page.route("**/api/v1/loans", async (route) => {
     posts++;
@@ -108,7 +208,7 @@ try {
     .getByRole("alert")
     .filter({ hasText: "Итог команды неизвестен" })
     .waitFor();
-  assert.equal(await copy.inputValue(), "002");
+  assert.equal(await copy("002").getAttribute("aria-pressed"), "true");
   assert.equal(await button("Подтвердить выдачу").isDisabled(), true);
   const card = await (
     await page.request.get(url + "/api/v1/readers/0001")
@@ -116,6 +216,7 @@ try {
   assert.ok(card.active_loans.some((l) => l.book_code === "002"));
   assert.equal(posts, 1);
   await page.setViewportSize({ width: 375, height: 762 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await button("Разделы").focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
@@ -133,6 +234,33 @@ try {
   console.log(
     "Возврат, оба среза и файла CSV, конфликт 409, утраченный ответ без повтора, 375 px, клавиатура и истечение сессии: успешно",
   );
+  if (process.argv.includes("--pages")) {
+    const preview = Fastify();
+    try {
+      preview.register(serve, {
+        root: fileURLToPath(new URL("./dist-pages/", import.meta.url)),
+        prefix: "/case-8/",
+      });
+      const previewUrl = await preview.listen({ host: "127.0.0.1", port: 0 });
+      const staticPage = await browser.newPage({ viewport: { width: 375, height: 762 } });
+      await staticPage.goto(previewUrl + "/case-8/");
+      await staticPage.getByText(/Демо в браузере/).waitFor();
+      await staticPage.getByRole("button", { name: "Разделы" }).click();
+      await staticPage.getByRole("button", { name: "Выдача", exact: true }).click();
+      const images = staticPage.getByRole("list", { name: "Экземпляры" }).locator("img");
+      await images.first().waitFor();
+      assert.equal(await images.count(), 12);
+      await staticPage.waitForFunction(() =>
+        Array.from(document.querySelectorAll("img")).every((image) =>
+          image.complete && image.naturalWidth > 0 && new URL(image.src).pathname.startsWith("/case-8/covers/"),
+        ),
+      );
+      await staticPage.close();
+      console.log("Локальная сборка GitHub Pages под /case-8/: все мини-обложки и увеличенные изображения загрузились");
+    } finally {
+      await preview.close();
+    }
+  }
 } finally {
   await browser?.close();
   await server.close();
