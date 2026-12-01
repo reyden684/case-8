@@ -24,8 +24,21 @@ try {
     assert.equal(size.width, 40);
     assert.equal(size.height, 56);
   }
+  for (const [title, filename] of [
+    ["Записки охотника", "wood.jpg"],
+    ["Мастер и Маргарита", "moon.jpg"],
+    ["Белые ночи", "night.jpg"],
+    ["Тихий Дон", "river.jpg"],
+    ["Алые паруса", "sail.jpg"],
+  ]) {
+    const cover = page.getByRole("row").filter({ hasText: title }).locator("img");
+    assert.ok(await cover.count(), title);
+    for (const image of await cover.all()) {
+      assert.equal(await image.getAttribute("src"), "/covers/" + filename);
+    }
+  }
   const sail = page.getByRole("row").filter({ hasText: "Алые паруса" }).locator("img");
-  assert.match(await sail.getAttribute("src"), /covers\/sail\.webp$/);
+  assert.match(await sail.getAttribute("src"), /covers\/sail\.jpg$/);
   await page.setViewportSize({ width: 375, height: 762 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -34,7 +47,7 @@ try {
   await sail.hover();
   const catalogPreview = page.locator("body > span > img");
   await catalogPreview.waitFor({ state: "visible" });
-  assert.match(await catalogPreview.getAttribute("src"), /covers\/sail\.webp$/);
+  assert.match(await catalogPreview.getAttribute("src"), /covers\/sail\.jpg$/);
   const enlarged = await catalogPreview.boundingBox();
   assert.equal(enlarged.width, 112);
   assert.equal(enlarged.height, 157);
@@ -46,14 +59,14 @@ try {
   await catalogPreview.waitFor({ state: "visible" });
   await page.keyboard.press("Escape");
   await catalogPreview.waitFor({ state: "hidden" });
-  await page.route("**/covers/sail.webp", (route) => route.abort());
+  await page.route("**/covers/sail.jpg", (route) => route.abort());
   await page.reload();
   await sail.waitFor();
   await page.waitForFunction(() => Array.from(document.images).some(
     (img) => img.src.endsWith("/covers/book.webp") && img.naturalWidth > 0,
   ));
   assert.match(await sail.getAttribute("src"), /covers\/book\.webp$/);
-  await page.unroute("**/covers/sail.webp");
+  await page.unroute("**/covers/sail.jpg");
   async function post(path, data) {
     const session = await (await page.request.get(url + "/api/v1/session")).json();
     return page.request.post(url + "/api/v1" + path, { data, headers: {
@@ -143,7 +156,7 @@ try {
   const titleBounds = await copy("004").getByText("Алые паруса", { exact: true }).boundingBox();
   assert.ok(thumbBounds.x + thumbBounds.width <= titleBounds.x);
   await page.waitForFunction(() => Array.from(document.images).some(img =>
-    img.src.endsWith("/covers/sail.webp") && img.naturalWidth === 224));
+    img.src.endsWith("/covers/sail.jpg") && img.naturalWidth > 0));
   await issueSearch.fill(" 001 ");
   await copy("001").click();
   assert.equal(await copy("001").getAttribute("aria-pressed"), "true");

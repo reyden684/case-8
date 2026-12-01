@@ -3,11 +3,11 @@ import { createPortal } from "react-dom";
 import s from "./style.module.css";
 
 const demoCovers = new Map([
-  ["Мастер и Маргарита", "moon"],
-  ["Белые ночи", "night"],
-  ["Тихий Дон", "river"],
-  ["Алые паруса", "sail"],
-  ["Записки охотника", "wood"],
+  ["Мастер и Маргарита", "moon.jpg"],
+  ["Белые ночи", "night.jpg"],
+  ["Тихий Дон", "river.jpg"],
+  ["Алые паруса", "sail.jpg"],
+  ["Записки охотника", "wood.jpg"],
 ]);
 
 export function BookCover({ title, className, width, height }: {
@@ -21,7 +21,7 @@ export function BookCover({ title, className, width, height }: {
   const image = demoCovers.get(title);
   return (
     <img className={className} alt="" width={width} height={height}
-      src={image ? base + image + ".webp" : fallback}
+      src={image ? base + image : fallback}
       onError={({ currentTarget }) => {
         if (currentTarget.getAttribute("src") !== fallback) currentTarget.src = fallback;
       }}
