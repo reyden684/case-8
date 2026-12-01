@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
@@ -53,6 +54,12 @@ try {
   ));
   assert.match(await sail.getAttribute("src"), /covers\/book\.webp$/);
   await page.unroute("**/covers/sail.webp");
+  async function post(path, data) {
+    const session = await (await page.request.get(url + "/api/v1/session")).json();
+    return page.request.post(url + "/api/v1" + path, { data, headers: {
+      "X-Request-Id": randomUUID(), "X-CSRF-Token": session.csrf_token, Origin: url,
+    } });
+  }
   const button = (name) => page.getByRole("button", { name, exact: true });
   const copy = (code) => page.getByRole("list", { name: "Экземпляры" })
     .getByRole("button", { name: new RegExp(`\\b${code}\\b`) });
@@ -167,7 +174,7 @@ try {
     durations.push(Math.round(performance.now() - start));
     const result = await page.request.get(url + "/api/v1/readers/0001");
     const active = (await result.json()).active_loans.find(l => l.book_code === "001");
-    assert.equal((await page.request.post(url + "/api/v1/loans/" + active.loan_id + "/return", {data: {return_date: "2026-12-14"}})).status(), 200);
+    assert.equal((await post("/loans/" + active.loan_id + "/return", {return_date: "2026-12-14"})).status(), 200);
   }
   console.log("Пять автоматических выдач в демо, три действия, мс:", durations.join(", "));
   await button("Просрочки").click();
@@ -186,10 +193,10 @@ try {
     assert.equal(file.suggestedFilename(), "overdue_" + date + ".csv");
     const chunks = [];
     for await (const chunk of await file.createReadStream()) chunks.push(chunk);
-    const [header, ...records] = Buffer.concat(chunks).toString().trimEnd().split("\r\n");
+    const [header, ...records] = Buffer.concat(chunks).toString().trimEnd().split("\n");
     assert.equal(header, "loan_id,reader_id,fio,book_code,title,due_date,return_date,status,days_overdue");
     return records.map((record) =>
-      Array.from(record.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g), ([, value]) => value.replaceAll('""', '"')),
+      Array.from(record.matchAll(/(?:"((?:[^"]|"")*)"|([^",]*))(?:,|$)/g), ([, quoted, plain]) => (quoted ?? plain).replaceAll('""', '"')).slice(0, 9),
     );
   }
   const csvRows = await download("2026-12-14");
@@ -211,7 +218,7 @@ try {
     due_date: "2026-12-28",
   };
   assert.equal(
-    (await page.request.post(url + "/api/v1/loans", { data: input })).status(),
+    (await post("/loans", input)).status(),
     201,
   );
   await button("Подтвердить выдачу").click();
@@ -237,6 +244,7 @@ try {
   await copy("002").click();
   let posts = 0;
   await page.route("**/api/v1/loans", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
     posts++;
     const result = await route.fetch();
     assert.equal(result.status(), 201);
@@ -267,11 +275,33 @@ try {
     ),
     true,
   );
+  await page.reload();
+  await button("Проверить результат").click();
+  await page.getByRole("status").filter({hasText: "подтверждена"}).waitFor();
+  assert.equal(posts, 1);
+  const returnLoan = card.active_loans.find((loan) => loan.book_code === "002");
+  let lostReturns = 0;
+  await page.route("**/api/v1/loans/" + returnLoan.loan_id + "/return", async (route) => {
+    lostReturns++;
+    assert.equal((await route.fetch()).status(), 200);
+    await route.abort("failed");
+  });
+  const readerCard = page.getByRole("heading", { name: "Активные выдачи" }).locator("..");
+  await readerCard.getByRole("row").filter({ has: page.getByRole("cell", { name: "002", exact: true }) })
+    .getByRole("button", { name: "К возврату" }).click();
+  await button("Подтвердить возврат").click();
+  await page.getByRole("alert").filter({ hasText: "Итог команды неизвестен" }).waitFor();
+  assert.ok(await button("Подтвердить возврат").isDisabled());
+  await button("Проверить результат").click();
+  await page.getByRole("status").filter({ hasText: "Возвращена" }).waitFor();
+  assert.equal(lostReturns, 1);
+  const updated = await (await page.request.get(url + "/api/v1/readers/0001")).json();
+  assert.ok(!updated.active_loans.some((loan) => loan.loan_id === returnLoan.loan_id));
   await page.context().clearCookies();
   await page.getByRole("searchbox").fill("003");
   await page.getByRole("heading", { name: "Доступ к формуляру" }).waitFor();
   console.log(
-    "Возврат, оба среза и файла CSV, конфликт 409, утраченный ответ без повтора, 375 px, клавиатура и истечение сессии: успешно",
+    "Возврат, оба среза и файла CSV, конфликт 409, потеря обоих ответов с восстановлением без повтора, 375 px, клавиатура и истечение сессии: успешно",
   );
   if (process.argv.includes("--pages")) {
     const preview = Fastify();

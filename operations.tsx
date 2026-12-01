@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, base, DateBox, Search, Table } from "./ui";
-import type { Book, Reader, Card, Loan, Report } from "./model";
+import { calendar, type Book, type Reader, type Card, type Loan, type Report } from "./model";
 import s from "./style.module.css";
 type ReturnProps = {
   books?: Book[];
@@ -27,9 +27,9 @@ export function Returns(p: ReturnProps) {
     if (!id) return;
     const controller = new AbortController(),
       options = { signal: controller.signal };
-    // v0.1 предоставляет активные выдачи только внутри карточек.
+    // The catalog contains the active loan ID. Reader cards contain its dates.
     async function resolve() {
-      const { items } = await api<{ items: Reader[] }>(
+      const { items, truncated } = await api<{ items: Reader[]; truncated: boolean }>(
         base + "/readers",
         options,
       );
@@ -46,7 +46,7 @@ export function Returns(p: ReturnProps) {
           return;
         }
       }
-      throw Error("Выдача уже закрыта или изменилась. Обновите поиск.");
+      throw Error(truncated ? "Найдите читателя в разделе «Читатели» и откройте возврат из карточки." : "Выдача уже закрыта или изменилась. Обновите поиск.");
     }
     resolve().catch((e) => {
       if (!controller.signal.aborted) set({ id, error: e.message });
@@ -85,7 +85,7 @@ export function Returns(p: ReturnProps) {
               </p>
               <DateBox label="Дата возврата" v={p.date} set={p.setDate} />
               <button
-                disabled={!p.date}
+                disabled={!calendar(p.date) || p.date < current.loan.issue_date}
                 className={s.primary}
                 onClick={() => p.send(current.loan!)}
               >

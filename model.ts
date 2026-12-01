@@ -5,7 +5,7 @@ export type Book = {
   available: boolean;
   active_loan_id: string | null;
 };
-export type Reader = { reader_id: string; fio: string; group: string };
+export type Reader = { reader_id: string; fio: string; group: string | null };
 export type Loan = {
   loan_id: string;
   reader_id: string;
@@ -16,7 +16,16 @@ export type Loan = {
   status?: string;
 };
 export type Card = Reader & { active_loans: Loan[] };
+export type Recovery = {
+  request_id: string;
+  operation: "issue" | "return" | null;
+  state: "confirmed" | "pending" | "unknown" | "not_executed";
+  result: Loan | null;
+};
 export type Row = {
+  loan_id: string;
+  due_date: string;
+  return_date: string | null;
   reader_id: string;
   fio: string;
   book_code: string;

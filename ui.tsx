@@ -21,7 +21,7 @@ export async function api<T>(
         e.message + (e.request_id ? " · Запрос " + e.request_id : ""),
       );
       err.code = e.code;
-      if (res.status === 401 || res.status === 403)
+      if (res.status === 401 || (res.status === 403 && !post))
         window.dispatchEvent(
           new CustomEvent("access-error", { detail: err.message }),
         );

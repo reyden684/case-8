@@ -1,12 +1,14 @@
 import { Returns, Reports } from "./operations";
 import { CatalogCover } from "./book-cover";
 import { IssueResults } from "./issue-results";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, base, useRead, DateBox, Search, Table } from "./ui";
 import { calendar, type Book, type Reader, type Card, type Loan } from "./model";
+import { useCommands } from "./commands";
 import s from "./style.module.css";
-type Config = { demo: boolean; preview?: boolean; date: string; days: number };
+type Session = { demo: boolean; preview?: boolean; csrf_token: string; operator_scope: string };
+type Config = Session & { work_date: string; default_loan_days: number };
 const pages = ["Каталог", "Читатели", "Выдача", "Возврат", "Просрочки"];
 function defaultDueDate(issue: string, days: number) {
   if (!calendar(issue)) return "";
@@ -20,8 +22,10 @@ function App() {
   const [cfg, setCfg] = useState<Config>(),
     [access, deny] = useState("");
   useEffect(() => {
-    api<Config>("/config")
-      .then(setCfg)
+    api<Session>(base + "/session")
+      .then(async (session) => setCfg({ ...session,
+        ...await api<Pick<Config, "work_date" | "default_loan_days">>(base + "/config"),
+      }))
       .catch((e) => deny(e.message));
     const handler = (e: Event) => deny((e as CustomEvent).detail);
     window.addEventListener("access-error", handler);
@@ -35,38 +39,48 @@ function App() {
         <button onClick={() => location.reload()}>Проверить доступ</button>
       </main>
     );
-  return cfg ? <Desk cfg={cfg} /> : <main>Загрузка формуляра…</main>;
+  return cfg ? <Desk cfg={cfg} logout={() => deny("Сессия завершена")} /> : <main>Загрузка формуляра…</main>;
 }
-function Desk({ cfg }: { cfg: Config }) {
+function Desk({ cfg, logout }: { cfg: Config; logout: () => void }) {
   const [page, show] = useState(0),
     [menu, toggle] = useState(false),
     [q, search] = useState(""),
     [rid, reader] = useState(""),
     [code, book] = useState(""),
     [version, refresh] = useState(0);
-  const [issue, setIssue] = useState(cfg.date),
-    [due, setDue] = useState(() => defaultDueDate(cfg.date, cfg.days));
+  const [issue, setIssue] = useState(cfg.work_date),
+    [due, setDue] = useState(() => defaultDueDate(cfg.work_date, cfg.default_loan_days));
   function changeIssueDate(value: string) {
     setIssue(value);
-    setDue(defaultDueDate(value, cfg.days));
+    setDue(defaultDueDate(value, cfg.default_loan_days));
   }
-  const [busy, wait] = useState(false),
-    [msg, note] = useState(""),
-    [unknown, lock] = useState(false);
+  const [msg, note] = useState("");
+  const reload = useCallback(() => refresh((v) => v + 1), []);
+  const { busy, pending, state, command, lookup } = useCommands(cfg.operator_scope, cfg.csrf_token, reload, note);
+  const [cardReturn, setCardReturn] = useState("");
+  async function signOut() {
+    try {
+      await api(base + "/session/logout", { method: "POST",
+        headers: { "X-CSRF-Token": cfg.csrf_token }, body: "{}" });
+      logout();
+    } catch (error) {
+      note(error instanceof Error ? error.message : "Не удалось завершить сессию");
+    }
+  }
   function go(p: number) {
     if (p === 2) book("");
     show(p);
     search("");
     toggle(false);
-    if (!unknown) note("");
+    if (!pending) note("");
   }
-  const books = useRead<{ items: Book[] }>(
+  const books = useRead<{ items: Book[]; truncated: boolean }>(
     [0, 2, 3].includes(page)
       ? "/books?q=" + encodeURIComponent(page === 2 ? q.trim() : q)
       : "",
     version,
   );
-  const readers = useRead<{ items: Reader[] }>(
+  const readers = useRead<{ items: Reader[]; truncated: boolean }>(
     page === 1 || page === 2
       ? "/readers?q=" + encodeURIComponent(page === 1 ? q : "")
       : "",
@@ -77,31 +91,21 @@ function Desk({ cfg }: { cfg: Config }) {
     version,
   );
   const selected = books.data?.items.find((b) => b.book_code === code);
-  async function command(path: string, body: object, done: (l: Loan) => void) {
-    if (busy || unknown) return;
-    wait(true);
-    note("");
-    try {
-      const l = await api<Loan>(base + path, {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
-      refresh((v) => v + 1);
-      done(l);
-    } catch (e: any) {
-      note(e.message);
-      if (e.code === "OPERATION_OUTCOME_UNKNOWN") lock(true);
-      if (e.code === "BOOK_ALREADY_LOANED") refresh((v) => v + 1);
-    } finally {
-      wait(false);
-    }
+  const [returnDate, setReturnDate] = useState(cfg.work_date);
+  function returnLoan(loan: Loan) {
+    if (!calendar(returnDate) || returnDate < loan.issue_date) return;
+    return command("/loans/" + encodeURIComponent(loan.loan_id) + "/return", { return_date: returnDate }, (result) => {
+      note(result.status + " · Экземпляр " + result.book_code + " · " + result.return_date);
+      book("");
+      setCardReturn("");
+    });
   }
-  const [returnDate, setReturnDate] = useState(cfg.date);
   return (
     <div className={s.layout}>
       <header>
         <strong>Формуляр</strong>
         <span>Рабочее место библиотекаря</span>
+        {!cfg.preview && <button disabled={busy} onClick={signOut}>Выйти</button>}
         <button
           className={s.menu}
           aria-expanded={menu}
@@ -125,7 +129,7 @@ function Desk({ cfg }: { cfg: Config }) {
       <main>
         <aside>
           {cfg.preview ? "Демо в браузере · Данные сбрасываются при обновлении" : cfg.demo ? "Локальное демо" : "Стенд 1С"} · Рабочая дата{" "}
-          <code>{cfg.date}</code>
+          <code>{cfg.work_date}</code>
         </aside>
         <h1>{pages[page]}</h1>
         {msg && (
@@ -133,30 +137,20 @@ function Desk({ cfg }: { cfg: Config }) {
             {msg}
           </p>
         )}
-        {unknown && (
+        {pending && (
           <div role="alert">
-            Итог команды неизвестен. Сверьте карточку, экземпляр и журнал 1С.
-            При неоднозначности отложите повтор.{" "}
-            <button
-              onClick={() => {
-                lock(false);
-                note("");
-              }}
-            >
-              Сверено в 1С, операция отсутствует
-            </button>{" "}
-            <button
-              onClick={() => {
-                lock(false);
-                book("");
-                show(1);
-                refresh((v) => v + 1);
-                note("Сверка завершена. Карточка обновлена");
-              }}
-            >
-              Операция найдена в 1С
-            </button>
+            {state === "pending" ? "Команда выполняется." : "Итог команды неизвестен."}{" "}
+            <button disabled={busy} onClick={() => lookup((loan, operation) => {
+              book("");
+              reader(loan.reader_id);
+              show(1);
+              note(operation === "issue" ? "Выдача " + loan.loan_id + " подтверждена" : loan.status || "Возврат подтверждён");
+            })}>Проверить результат</button>
           </div>
+        )}
+        {((page === 0 || page === 2 || page === 3) && books.data?.truncated ||
+          (page === 1 || page === 2) && readers.data?.truncated) && (
+          <p>Показаны первые 50 совпадений. Уточните поиск в каталоге или списке читателей.</p>
         )}
         {page === 0 && (
           <>
@@ -203,7 +197,7 @@ function Desk({ cfg }: { cfg: Config }) {
                 rows={readers.data.items.map((r) => [
                   <code>{r.reader_id}</code>,
                   <button onClick={() => reader(r.reader_id)}>{r.fio}</button>,
-                  r.group,
+                  r.group ?? "—",
                 ])}
               />
             ) : (
@@ -214,7 +208,7 @@ function Desk({ cfg }: { cfg: Config }) {
                 <section>
                   <h2>{card.data.fio}</h2>
                   <p>
-                    Билет {rid} · {card.data.group}
+                    Билет {rid}{card.data.group ? " · " + card.data.group : ""}
                   </p>
                   <button
                     className={s.primary}
@@ -224,14 +218,22 @@ function Desk({ cfg }: { cfg: Config }) {
                   </button>
                   <h3>Активные выдачи</h3>
                   <Table
-                    heads={["Экземпляр", "Выдан", "Срок"]}
+                    heads={["Экземпляр", "Выдан", "Срок", "Действие"]}
                     rows={card.data.active_loans.map((l) => [
                       l.book_code,
                       l.issue_date,
                       l.due_date,
+                      <button onClick={() => setCardReturn(l.loan_id)}>К возврату</button>,
                     ])}
                     empty="Активных выдач нет"
                   />
+                  {card.data.active_loans.filter((loan) => loan.loan_id === cardReturn).map((loan) => (
+                    <fieldset key={loan.loan_id} disabled={busy || !!pending}>
+                      <DateBox label="Дата возврата" v={returnDate} set={setReturnDate} />
+                      <button disabled={!calendar(returnDate) || returnDate < loan.issue_date}
+                        onClick={() => returnLoan(loan)}>Подтвердить возврат</button>
+                    </fieldset>
+                  ))}
                 </section>
               ) : (
                 <p>{card.error || "Загрузка карточки…"}</p>
@@ -248,8 +250,8 @@ function Desk({ cfg }: { cfg: Config }) {
                 onChange={(e) => reader(e.target.value)}
               >
                 <option value="">Выберите читателя</option>
-                {rid && !readers.data && (
-                  <option value={rid}>Билет {rid}</option>
+                {rid && !readers.data?.items.some((entry) => entry.reader_id === rid) && (
+                  <option value={rid}>{card.data?.fio || "Билет"} · {rid}</option>
                 )}
                 {readers.data?.items.map((r) => (
                   <option value={r.reader_id} key={r.reader_id}>
@@ -277,7 +279,7 @@ function Desk({ cfg }: { cfg: Config }) {
             <button
               className={s.primary}
               disabled={
-                !selected?.available || !rid || !issue || !due || unknown
+                !selected?.available || !rid || !calendar(issue) || !calendar(due) || due < issue || !!pending
               }
               onClick={() =>
                 command(
@@ -310,27 +312,12 @@ function Desk({ cfg }: { cfg: Config }) {
               search={search}
               date={returnDate}
               setDate={setReturnDate}
-              disabled={busy || unknown}
-              send={(l) =>
-                command(
-                  "/loans/" + encodeURIComponent(l.loan_id) + "/return",
-                  { return_date: returnDate },
-                  (result) => {
-                    note(
-                      result.status +
-                        " · Экземпляр " +
-                        result.book_code +
-                        " · " +
-                        result.return_date,
-                    );
-                    book("");
-                  },
-                )
-              }
+              disabled={busy || !!pending}
+              send={returnLoan}
             />
           </>
         )}
-        {page === 4 && <Reports date={cfg.date} />}
+        {page === 4 && <Reports date={cfg.work_date} />}
       </main>
     </div>
   );

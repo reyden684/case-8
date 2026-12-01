@@ -267,8 +267,15 @@
 }
 @media (max-width: 640px) {
   .layout header {
-    gap: 12px;
+    gap: 8px;
+    padding-inline: 12px;
     justify-content: space-between;
+  }
+  .layout header strong {
+    font-size: clamp(20px, 7vw, 36px);
+  }
+  .layout header button {
+    padding-inline: 8px;
   }
   .layout header span {
     display: none;
